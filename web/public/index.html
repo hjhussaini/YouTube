@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>YouTube Studio</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#composer-input">Skip to composer</a>
+  <div id="app" class="app" data-auth="checking">
+    <section id="login-view" class="login-view" aria-labelledby="login-title">
+      <div class="login-bg" aria-hidden="true"></div>
+      <div class="login-card panel">
+        <div class="brand brand-large">
+          <svg class="icon icon-brand" aria-hidden="true"><use href="/icons.svg#brand"></use></svg>
+          <div>
+            <p class="eyebrow">Animated Series Studio</p>
+            <h1 id="login-title">Sign in to YouTube Studio</h1>
+          </div>
+        </div>
+        <p class="muted">A calm workspace for chatting, reviewing drafts, and approving production work.</p>
+        <form id="login-form" class="login-form" novalidate>
+          <label class="field">
+            <span>Username</span>
+            <div class="input-wrap">
+              <svg class="icon" aria-hidden="true"><use href="/icons.svg#user"></use></svg>
+              <input id="username" name="username" autocomplete="username" required maxlength="128" spellcheck="false">
+            </div>
+          </label>
+          <label class="field">
+            <span>Password</span>
+            <div class="input-wrap">
+              <svg class="icon" aria-hidden="true"><use href="/icons.svg#lock"></use></svg>
+              <input id="password" name="password" type="password" autocomplete="current-password" required maxlength="256">
+            </div>
+          </label>
+          <p id="login-error" class="form-error" role="status" aria-live="polite"></p>
+          <button id="login-submit" class="btn btn-primary" type="submit">
+            <svg class="icon" aria-hidden="true"><use href="/icons.svg#check"></use></svg>
+            <span>Sign in</span>
+          </button>
+        </form>
+      </div>
+    </section>
+
+    <div id="shell" class="shell" hidden>
+      <header class="topbar panel">
+        <div class="topbar-left">
+          <button id="sidebar-toggle" class="icon-btn mobile-only" type="button" aria-label="Open sidebar" aria-controls="sidebar" aria-expanded="false">
+            <svg class="icon" aria-hidden="true"><use href="/icons.svg#history"></use></svg>
+          </button>
+          <div class="brand">
+            <svg class="icon icon-brand" aria-hidden="true"><use href="/icons.svg#brand"></use></svg>
+            <div>
+              <strong>YouTube Studio</strong>
+              <span id="connection-status" class="status-pill status-idle">Checking</span>
+            </div>
+          </div>
+        </div>
+        <div class="topbar-right">
+          <div id="user-chip" class="user-chip" aria-live="polite">
+            <svg class="icon" aria-hidden="true"><use href="/icons.svg#user"></use></svg>
+            <span id="user-label">Not signed in</span>
+          </div>
+          <button id="refresh-status" class="icon-btn" type="button" aria-label="Refresh status">
+            <svg class="icon" aria-hidden="true"><use href="/icons.svg#refresh"></use></svg>
+          </button>
+          <button id="logout-btn" class="icon-btn danger-hover" type="button" aria-label="Sign out">
+            <svg class="icon" aria-hidden="true"><use href="/icons.svg#logout"></use></svg>
+          </button>
+          <button id="details-toggle" class="icon-btn mobile-only" type="button" aria-label="Open details" aria-controls="details-panel" aria-expanded="false">
+            <svg class="icon" aria-hidden="true"><use href="/icons.svg#workflow"></use></svg>
+          </button>
+        </div>
+      </header>
+
+      <aside id="sidebar" class="sidebar panel drawer" aria-label="Sidebar">
+        <div class="panel-header">
+          <h2><svg class="icon" aria-hidden="true"><use href="/icons.svg#history"></use></svg>Workspace</h2>
+          <button class="icon-btn mobile-only" type="button" data-close-drawer="sidebar" aria-label="Close sidebar"><svg class="icon" aria-hidden="true"><use href="/icons.svg#x"></use></svg></button>
+        </div>
+        <button id="new-chat" class="btn btn-secondary full-width" type="button">
+          <svg class="icon" aria-hidden="true"><use href="/icons.svg#new-chat"></use></svg><span>New chat</span>
+        </button>
+        <div class="sidebar-section">
+          <p class="section-label">Current context</p>
+          <div id="context-chips" class="chip-list"></div>
+        </div>
+        <div class="sidebar-section">
+          <p class="section-label">Recent local conversations</p>
+          <div id="conversation-list" class="conversation-list"></div>
+        </div>
+        <div class="sidebar-section">
+          <p class="section-label">Quick filters</p>
+          <div class="filter-list" role="radiogroup" aria-label="Message filter">
+            <label class="filter"><input type="radio" name="filter" value="all" checked><span>All</span></label>
+            <label class="filter"><input type="radio" name="filter" value="awaiting_confirmation"><span>Awaiting confirmation</span></label>
+            <label class="filter"><input type="radio" name="filter" value="error"><span>Errors</span></label>
+          </div>
+        </div>
+      </aside>
+
+      <main class="main panel" aria-label="Chat">
+        <div class="panel-header main-header">
+          <div>
+            <p class="eyebrow">Production chat</p>
+            <h2 id="chat-title">Conversation</h2>
+          </div>
+          <div id="run-meta" class="chip-list"></div>
+        </div>
+        <div id="messages" class="messages" role="log" aria-live="polite" aria-relevant="additions"></div>
+        <div id="composer-status" class="composer-status" aria-live="polite"></div>
+        <section id="confirmation-inline" class="confirmation-inline" hidden aria-label="Pending confirmation"></section>
+        <form id="composer-form" class="composer" novalidate>
+          <label class="sr-only" for="composer-input">Message</label>
+          <textarea id="composer-input" rows="1" maxlength="8000" placeholder="Ask for a story, character, revision, or status..." spellcheck="true"></textarea>
+          <div class="composer-actions">
+            <button id="send-btn" class="btn btn-primary" type="submit" disabled>
+              <svg class="icon" aria-hidden="true"><use href="/icons.svg#send"></use></svg><span>Send</span>
+            </button>
+          </div>
+        </form>
+      </main>
+
+      <aside id="details-panel" class="details panel drawer" aria-label="Details panel">
+        <div class="panel-header">
+          <h2><svg class="icon" aria-hidden="true"><use href="/icons.svg#workflow"></use></svg>Run details</h2>
+          <button class="icon-btn mobile-only" type="button" data-close-drawer="details-panel" aria-label="Close details"><svg class="icon" aria-hidden="true"><use href="/icons.svg#x"></use></svg></button>
+        </div>
+        <section class="detail-section"><h3>Tasks</h3><div id="tasks-list" class="detail-list empty-state">No tasks yet.</div></section>
+        <section class="detail-section"><h3>Artifacts</h3><div id="artifacts-list" class="detail-list empty-state">No artifacts yet.</div></section>
+        <section class="detail-section"><h3>Conflicts</h3><div id="conflicts-list" class="detail-list empty-state">No conflicts reported.</div></section>
+        <section class="detail-section"><h3>Next actions</h3><div id="next-actions-list" class="detail-list empty-state">No next actions.</div></section>
+      </aside>
+    </div>
+
+    <div id="drawer-backdrop" class="drawer-backdrop" hidden></div>
+    <div id="modal-root" class="modal-root" aria-live="polite"></div>
+    <div id="toast-region" class="toast-region" aria-live="assertive" aria-atomic="true"></div>
+  </div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
