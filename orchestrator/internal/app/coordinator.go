@@ -1,0 +1,216 @@
+// Package app implements the orchestrator coordination logic.
+package app
+
+import (
+	"context"
+	"log/slog"
+	"strings"
+
+	"github.com/SaaS/YouTube/orchestrator/internal/domain/entity"
+	"github.com/SaaS/YouTube/orchestrator/internal/domain/usecase"
+)
+
+// Coordinator plans, dispatches, and tracks workflow state for one request.
+type Coordinator struct {
+	agents  usecase.AgentClient
+	runs    usecase.RunStore
+	content usecase.ContentStore
+	logger  *slog.Logger
+}
+
+var _ usecase.Workflow = (*Coordinator)(nil)
+
+// New creates a Coordinator from downstream ports.
+func New(agents usecase.AgentClient, runs usecase.RunStore, content usecase.ContentStore, logger *slog.Logger) *Coordinator {
+	return &Coordinator{agents: agents, runs: runs, content: content, logger: logger}
+}
+
+// Handle processes one gateway-authenticated workflow request.
+func (c *Coordinator) Handle(ctx context.Context, req entity.Request) (entity.Response, error) {
+	userID := strings.TrimSpace(req.UserID)
+	if userID == "" {
+		return entity.AuthRequired("Sign in to continue."), nil
+	}
+	payload := sanitizedFields(req.Payload)
+	if sessionSignal(payload) {
+		if err := c.runs.PauseRuns(ctx, userID); err != nil {
+			return entity.ErrorResponse(userID, "state_error", "Workflow state could not be paused."), nil
+		}
+		return entity.AuthRequired("The session is no longer valid. Sign in again."), nil
+	}
+	if runID := stringField(payload, "run_id"); runID != "" {
+		return c.resume(ctx, userID, runID, payload)
+	}
+	if decision := stringField(payload, "decision"); decision != "" {
+		return entity.NeedsInput(userID, []string{"run_id is required to apply a decision."}), nil
+	}
+	return c.start(ctx, userID, payload)
+}
+
+func (c *Coordinator) start(ctx context.Context, userID string, payload map[string]any) (entity.Response, error) {
+	goal := stringField(payload, "goal", "task")
+	switch goal {
+	case entity.GoalCreateSeries:
+		return c.createSeries(ctx, userID, payload)
+	case entity.GoalDefineCharacter:
+		return c.defineCharacter(ctx, userID, payload)
+	case entity.GoalProduceEpisode:
+		return c.produceEpisode(ctx, userID, payload)
+	default:
+		if hasCharacterBrief(payload) {
+			goal = entity.GoalDefineCharacter
+		} else if hasSeriesCreation(payload) {
+			goal = entity.GoalCreateSeries
+		} else {
+			goal = entity.GoalProduceEpisode
+		}
+		switch goal {
+		case entity.GoalCreateSeries:
+			return c.createSeries(ctx, userID, payload)
+		case entity.GoalDefineCharacter:
+			return c.defineCharacter(ctx, userID, payload)
+		default:
+			return c.produceEpisode(ctx, userID, payload)
+		}
+	}
+}
+
+func (c *Coordinator) createSeries(ctx context.Context, userID string, payload map[string]any) (entity.Response, error) {
+	name := stringField(payload, "name", "series_name")
+	purpose := stringField(payload, "purpose", "series_purpose")
+	if name == "" || purpose == "" {
+		return entity.NeedsInput(userID, []string{"Provide a series name and purpose.", "Optional: tone, target_audience, language, art_style."}), nil
+	}
+	series, err := c.content.CreateSeries(ctx, userID, entity.SeriesInput{
+		Name:     name,
+		Purpose:  purpose,
+		Tone:     stringField(payload, "tone"),
+		Audience: stringField(payload, "target_audience"),
+		Language: stringField(payload, "language", "en"),
+		ArtStyle: stringField(payload, "art_style"),
+	})
+	if err != nil {
+		return mapError(userID, err, "create_series", "The series could not be created."), nil
+	}
+	run, err := c.runs.CreateRun(ctx, userID, entity.Run{UserID: userID, SeriesID: series.ID, Goal: entity.GoalCreateSeries, Status: entity.RunCompleted})
+	if err != nil {
+		return mapError(userID, err, "create_series", "The series was created but the workflow run could not be recorded."), nil
+	}
+	return entity.Response{
+		Status:      entity.StatusCompleted,
+		UserID:      userID,
+		SeriesID:    series.ID,
+		RunID:       run.ID,
+		Message:     "Series created. Provide an episode idea or a character brief to continue.",
+		NextActions: []string{"Send an episode idea to start producing an episode."},
+	}, nil
+}
+
+func (c *Coordinator) defineCharacter(ctx context.Context, userID string, payload map[string]any) (entity.Response, error) {
+	brief := stringField(payload, "character_brief", "brief", "message")
+	if brief == "" {
+		return entity.NeedsInput(userID, []string{"Provide a character_brief describing the character."}), nil
+	}
+	payload["character_brief"] = brief
+	seriesID := stringField(payload, "series_id")
+	var series *entity.Series
+	if seriesID != "" {
+		seriesPtr, err := c.content.GetSeries(ctx, userID, seriesID)
+		if err != nil {
+			return mapError(userID, err, "define_character", "The series could not be found."), nil
+		}
+		series = &seriesPtr
+	}
+	contextText, err := encodeContext(payload)
+	if err != nil {
+		return mapError(userID, err, "define_character", "The request could not be encoded."), nil
+	}
+	run, err := c.runs.CreateRun(ctx, userID, entity.Run{
+		UserID: userID, SeriesID: seriesID, Goal: entity.GoalDefineCharacter,
+		Status: entity.RunInProgress, Context: contextText,
+	})
+	if err != nil {
+		return mapError(userID, err, "define_character", "The workflow run could not be created."), nil
+	}
+	if err := c.plan(ctx, userID, run, payload, series); err != nil {
+		return mapError(userID, err, "define_character", "The workflow plan could not be built."), nil
+	}
+	return c.advance(ctx, userID, run.ID)
+}
+
+func (c *Coordinator) produceEpisode(ctx context.Context, userID string, payload map[string]any) (entity.Response, error) {
+	seriesID := stringField(payload, "series_id")
+	if seriesID == "" {
+		return entity.NeedsInput(userID, []string{"Provide a series_id."}), nil
+	}
+	series, err := c.content.GetSeries(ctx, userID, seriesID)
+	if err != nil {
+		return mapError(userID, err, "produce_episode", "The series could not be found."), nil
+	}
+	idea := stringField(payload, "episode_idea", "idea", "message")
+	if idea == "" {
+		return entity.NeedsInput(userID, []string{"Provide an episode_idea for this episode."}), nil
+	}
+	episodeNumber := intField(payload, "episode_number")
+	if episodeNumber <= 0 {
+		return entity.NeedsInput(userID, []string{"Provide an episode_number."}), nil
+	}
+	payload["episode_idea"] = idea
+	payload["episode_number"] = episodeNumber
+	episode, err := c.content.CreateEpisode(ctx, userID, seriesID, episodeNumber, idea)
+	if err != nil {
+		return mapError(userID, err, "produce_episode", "The episode could not be recorded."), nil
+	}
+	contextText, err := encodeContext(payload)
+	if err != nil {
+		return mapError(userID, err, "produce_episode", "The request could not be encoded."), nil
+	}
+	run, err := c.runs.CreateRun(ctx, userID, entity.Run{
+		UserID: userID, SeriesID: seriesID, EpisodeID: episode.ID,
+		Goal: entity.GoalProduceEpisode, Status: entity.RunInProgress,
+		Context: contextText, EpisodeNumber: episode.EpisodeNumber,
+	})
+	if err != nil {
+		return mapError(userID, err, "produce_episode", "The workflow run could not be created."), nil
+	}
+	if err := c.plan(ctx, userID, run, payload, &series); err != nil {
+		return mapError(userID, err, "produce_episode", "The workflow plan could not be built."), nil
+	}
+	return c.advance(ctx, userID, run.ID)
+}
+
+func (c *Coordinator) resume(ctx context.Context, userID string, runID string, payload map[string]any) (entity.Response, error) {
+	run, err := c.runs.GetRun(ctx, userID, runID)
+	if err != nil {
+		return mapError(userID, err, "resume", "The workflow run could not be found."), nil
+	}
+	if run.UserID != userID {
+		return entity.ErrorResponse(userID, "not_found", "The workflow run could not be found."), nil
+	}
+	switch run.Status {
+	case entity.RunCompleted:
+		return c.snapshot(ctx, run, entity.StatusCompleted, "This workflow run is complete."), nil
+	case entity.RunCancelled:
+		return c.snapshot(ctx, run, entity.StatusCompleted, "This workflow run was stopped."), nil
+	case entity.RunFailed, entity.RunBlocked:
+		return c.snapshot(ctx, run, entity.StatusError, "This workflow run is blocked and needs attention."), nil
+	}
+	if decision := stringField(payload, "decision"); decision != "" {
+		if err := c.applyDecision(ctx, userID, run, payload); err != nil {
+			return mapError(userID, err, "decision", "The decision could not be applied."), nil
+		}
+	}
+	return c.advance(ctx, userID, run.ID)
+}
+
+func (c *Coordinator) snapshot(ctx context.Context, run entity.Run, status string, message string) entity.Response {
+	tasks, err := c.runs.ListTasks(ctx, run.UserID, run.ID)
+	if err != nil {
+		return mapError(run.UserID, err, "snapshot", "The workflow state could not be read.")
+	}
+	approvals, err := c.runs.ListApprovals(ctx, run.UserID, run.ID)
+	if err != nil {
+		return mapError(run.UserID, err, "snapshot", "The workflow approvals could not be read.")
+	}
+	return responseFor(run, tasks, collectArtifacts(tasks, approvals), collectConflicts(tasks, approvals), status, message)
+}
