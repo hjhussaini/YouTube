@@ -1,0 +1,296 @@
+services:
+  postgres:
+    image: postgres:18.3
+    container_name: postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-youtube}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-youtube}
+      POSTGRES_DB: ${POSTGRES_DB:-youtube}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks:
+      - youtube
+
+  db-init:
+    image: postgres:18.3
+    container_name: db-init
+    restart: "no"
+    environment:
+      PGHOST: postgres
+      PGPORT: 5432
+      PGUSER: ${POSTGRES_USER:-youtube}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-youtube}
+      PGDATABASE: ${POSTGRES_DB:-youtube}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        set -e
+        psql -v ON_ERROR_STOP=1 -c 'CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA public'
+        psql -v ON_ERROR_STOP=1 -c 'CREATE SCHEMA IF NOT EXISTS auth'
+        psql -v ON_ERROR_STOP=1 -c 'CREATE SCHEMA IF NOT EXISTS mcp'
+    networks:
+      - youtube
+
+  jwt-init:
+    image: alpine:3.22
+    container_name: jwt-init
+    restart: "no"
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        set -e
+        if [ ! -f /keys/jwt.pem ]; then
+          apk add --no-cache openssl >/dev/null
+          openssl genrsa -out /keys/jwt.pem 4096
+        fi
+        chmod 0644 /keys/jwt.pem
+    volumes:
+      - jwt-data:/keys
+    networks:
+      - youtube
+
+  auth-server:
+    image: youtube/auth-server
+    container_name: auth-server
+    build:
+      context: ../auth-server
+      dockerfile: ../deploy/Dockerfile.go
+    restart: unless-stopped
+    environment:
+      AUTH_GRPC_ADDRESS: :9091
+      DATABASE_URL: 'postgres://${POSTGRES_USER:-youtube}:${POSTGRES_PASSWORD:-youtube}@postgres:5432/${POSTGRES_DB:-youtube}?sslmode=disable&options=-csearch_path%3Dauth%2Cpublic'
+      AUTH_JWT_PRIVATE_KEY_FILE: /etc/youtube/jwt/jwt.pem
+      AUTH_JWT_KID: ${AUTH_JWT_KID:-youtube-dev-key}
+      AUTH_JWT_AUDIENCE: ${AUTH_JWT_AUDIENCE:-youtube-platform}
+      AUTH_BOOTSTRAP_ADMIN_USERNAME: ${AUTH_BOOTSTRAP_ADMIN_USERNAME:-admin}
+      AUTH_BOOTSTRAP_ADMIN_PASSWORD: ${AUTH_BOOTSTRAP_ADMIN_PASSWORD:-admin}
+      AUTH_LOG_LEVEL: ${LOG_LEVEL:-info}
+    ports:
+      - "${AUTH_PORT:-9091}:9091"
+    volumes:
+      - jwt-data:/etc/youtube/jwt:ro
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+      jwt-init:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+    networks:
+      - youtube
+
+  mcp-db:
+    image: youtube/mcp-db
+    container_name: mcp-db
+    build:
+      context: ../mcp-db
+    restart: unless-stopped
+    environment:
+      MCP_DB_HTTP_ADDRESS: :8080
+      DATABASE_URL: 'postgres://${POSTGRES_USER:-youtube}:${POSTGRES_PASSWORD:-youtube}@postgres:5432/${POSTGRES_DB:-youtube}?sslmode=disable&options=-csearch_path%3Dmcp%2Cpublic'
+      MCP_DB_ORCHESTRATOR_KEY: ${MCP_DB_ORCHESTRATOR_KEY:-dev-orchestrator-key}
+      MCP_DB_STORY_AGENT_KEY: ${MCP_DB_STORY_AGENT_KEY:-dev-story-agent-key}
+      MCP_DB_CHARACTER_AGENT_KEY: ${MCP_DB_CHARACTER_AGENT_KEY:-dev-character-agent-key}
+      MCP_DB_CONTINUITY_AGENT_KEY: ${MCP_DB_CONTINUITY_AGENT_KEY:-dev-continuity-agent-key}
+      MCP_DB_LOG_LEVEL: ${LOG_LEVEL:-info}
+    ports:
+      - "${MCP_DB_PORT:-8080}:8080"
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+    networks:
+      - youtube
+
+  character-agent:
+    image: youtube/character-agent
+    container_name: character-agent
+    build:
+      context: ../character-agent
+    restart: unless-stopped
+    environment:
+      GRPC_ADDRESS: :9093
+      MCP_DB_URL: http://mcp-db:8080/mcp
+      MCP_DB_TOKEN: ${MCP_DB_CHARACTER_AGENT_KEY:-dev-character-agent-key}
+      MCP_DB_AGENT_TOKEN: ${MCP_DB_CHARACTER_AGENT_KEY:-dev-character-agent-key}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://ollama.com/v1}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gemma4}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      A2A_TLS: "false"
+      STORY_AGENT_ADDRESS: story-agent:9094
+      CONTINUITY_AGENT_ADDRESS: continuity-agent:9095
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    ports:
+      - "${CHARACTER_AGENT_PORT:-9093}:9093"
+    depends_on:
+      - mcp-db
+    networks:
+      - youtube
+
+  story-agent:
+    image: youtube/story-agent
+    container_name: story-agent
+    build:
+      context: ../story-agent
+    profiles:
+      - unimplemented
+    restart: unless-stopped
+    environment:
+      GRPC_ADDRESS: :9094
+      MCP_DB_URL: http://mcp-db:8080/mcp
+      MCP_DB_TOKEN: ${MCP_DB_STORY_AGENT_KEY:-dev-story-agent-key}
+      MCP_DB_AGENT_TOKEN: ${MCP_DB_STORY_AGENT_KEY:-dev-story-agent-key}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://ollama.com/v1}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gemma4}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      A2A_TLS: "false"
+      CHARACTER_AGENT_ADDRESS: character-agent:9093
+      CONTINUITY_AGENT_ADDRESS: continuity-agent:9095
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    ports:
+      - "${STORY_AGENT_PORT:-9094}:9094"
+    depends_on:
+      - mcp-db
+    networks:
+      - youtube
+
+  continuity-agent:
+    image: youtube/continuity-agent
+    container_name: continuity-agent
+    build:
+      context: ../continuity-agent
+      dockerfile: ../deploy/Dockerfile.go
+    profiles:
+      - unimplemented
+    restart: unless-stopped
+    environment:
+      GRPC_ADDRESS: :9095
+      MCP_DB_URL: http://mcp-db:8080/mcp
+      MCP_DB_TOKEN: ${MCP_DB_CONTINUITY_AGENT_KEY:-dev-continuity-agent-key}
+      MCP_DB_AGENT_TOKEN: ${MCP_DB_CONTINUITY_AGENT_KEY:-dev-continuity-agent-key}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://ollama.com/v1}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gemma4}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      A2A_TLS: "false"
+      CHARACTER_AGENT_ADDRESS: character-agent:9093
+      STORY_AGENT_ADDRESS: story-agent:9094
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    ports:
+      - "${CONTINUITY_AGENT_PORT:-9095}:9095"
+    depends_on:
+      - mcp-db
+    networks:
+      - youtube
+
+  orchestrator:
+    image: youtube/orchestrator
+    container_name: orchestrator
+    build:
+      context: ../orchestrator
+    restart: unless-stopped
+    environment:
+      GRPC_ADDRESS: :9092
+      MCP_DB_URL: http://mcp-db:8080/mcp
+      MCP_DB_AGENT_TOKEN: ${MCP_DB_ORCHESTRATOR_KEY:-dev-orchestrator-key}
+      CHARACTER_AGENT_ADDRESS: character-agent:9093
+      STORY_AGENT_ADDRESS: story-agent:9094
+      CONTINUITY_AGENT_ADDRESS: continuity-agent:9095
+      A2A_TLS: "false"
+      CONNECT_TIMEOUT: 10s
+      REQUEST_TIMEOUT: 30s
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    ports:
+      - "${ORCHESTRATOR_PORT:-9092}:9092"
+    depends_on:
+      - mcp-db
+      - character-agent
+    networks:
+      - youtube
+
+  api-gateway:
+    image: youtube/api-gateway
+    container_name: api-gateway
+    build:
+      context: ../api-gateway
+    restart: unless-stopped
+    environment:
+      GRPC_ADDRESS: :9090
+      AUTH_SERVER_ADDRESS: auth-server:9091
+      AUTH_SERVER_TLS: "false"
+      ORCHESTRATOR_ADDRESS: orchestrator:9092
+      ORCHESTRATOR_TLS: "false"
+      CONNECT_TIMEOUT: 10s
+      REQUEST_TIMEOUT: 30s
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    ports:
+      - "${GATEWAY_PORT:-9090}:9090"
+    depends_on:
+      - auth-server
+      - orchestrator
+    networks:
+      - youtube
+
+  web:
+    image: youtube/web
+    container_name: web
+    build:
+      context: ../web
+    restart: unless-stopped
+    environment:
+      WEB_ADDRESS: :8080
+      WEB_GATEWAY_ADDRESS: api-gateway:9090
+      WEB_GATEWAY_TLS: "false"
+      WEB_SESSION_KEY: ${WEB_SESSION_KEY:-dev-web-session-key-change-me}
+      WEB_SECURE_COOKIES: ${WEB_SECURE_COOKIES:-false}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    ports:
+      - "3790:8080"
+    depends_on:
+      - api-gateway
+    networks:
+      - youtube
+
+  cli:
+    image: youtube/cli
+    container_name: cli
+    build:
+      context: ../cli
+    profiles:
+      - cli
+    stdin_open: true
+    tty: true
+    environment:
+      CLI_GATEWAY_ADDRESS: api-gateway:9090
+      CLI_GATEWAY_TLS: "false"
+      CLI_CONNECT_TIMEOUT: 10s
+      CLI_REQUEST_TIMEOUT: 30s
+      CLI_SESSION_PATH: /state/session.json
+      CLI_HISTORY_PATH: /state/history.jsonl
+      CLI_UI_THEME: ${CLI_UI_THEME:-dark}
+    volumes:
+      - cli-state:/state
+    depends_on:
+      - api-gateway
+    networks:
+      - youtube
+
+volumes:
+  postgres-data:
+  jwt-data:
+  cli-state:
+
+networks:
+  youtube:
+    driver: bridge
