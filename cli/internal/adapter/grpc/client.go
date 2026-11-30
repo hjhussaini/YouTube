@@ -115,19 +115,21 @@ func transportCredentials(opts Options) (credentials.TransportCredentials, error
 }
 
 func encodeRequest(req entity.GatewayRequest) (*structpb.Struct, error) {
-	fields := map[string]any{
-		"client_type":   req.ClientType,
-		"action":        req.Action,
-		"session_token": req.SessionToken,
-	}
+	payload := make(map[string]any, len(req.Payload))
 	for key, value := range req.Payload {
 		switch key {
 		case "client_type", "action", "session_token":
 			continue
 		}
 		if value != nil {
-			fields[key] = value
+			payload[key] = value
 		}
+	}
+	fields := map[string]any{
+		"client_type":   req.ClientType,
+		"action":        req.Action,
+		"session_token": req.SessionToken,
+		"payload":       payload,
 	}
 	wire, err := structpb.NewStruct(fields)
 	if err != nil {

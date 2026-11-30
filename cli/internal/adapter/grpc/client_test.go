@@ -53,6 +53,42 @@ func TestDecodeResponse(t *testing.T) {
 	}
 }
 
+func TestEncodeRequestNestsPayload(t *testing.T) {
+	t.Parallel()
+
+	wire, err := encodeRequest(entity.GatewayRequest{
+		ClientType:   entity.ClientTypeCLI,
+		Action:       entity.ActionLogin,
+		SessionToken: "session",
+		Payload: map[string]any{
+			"username":      "alice",
+			"password":      "secret",
+			"session_token": "spoofed",
+			"client_type":   "web",
+			"action":        "workflow",
+		},
+	})
+	if err != nil {
+		t.Fatalf("encodeRequest: %v", err)
+	}
+	fields := wire.AsMap()
+	if fields["client_type"] != entity.ClientTypeCLI || fields["action"] != entity.ActionLogin {
+		t.Fatalf("fields = %+v", fields)
+	}
+	payload, ok := fields["payload"].(map[string]any)
+	if !ok {
+		t.Fatalf("payload = %#v, want nested map", fields["payload"])
+	}
+	if payload["username"] != "alice" || payload["password"] != "secret" {
+		t.Fatalf("payload = %+v", payload)
+	}
+	for _, key := range []string{"session_token", "client_type", "action"} {
+		if _, ok := payload[key]; ok {
+			t.Fatalf("payload contains protected field %q", key)
+		}
+	}
+}
+
 func TestMapGRPCError(t *testing.T) {
 	t.Parallel()
 

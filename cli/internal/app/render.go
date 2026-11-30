@@ -42,7 +42,8 @@ func FormatResponse(resp entity.GatewayResponse, raw bool) string {
 	case entity.StatusError:
 		return formatErrorResponse(resp)
 	case entity.StatusNeedsInput:
-		return formatStatusResponse("needs input", resp, true)
+		resp.NextActions = nil
+		return formatStatusResponse("assistant", resp, false)
 	case entity.StatusInProgress:
 		return formatStatusResponse("working", resp, true)
 	case entity.StatusAwaitingConfirmation:
@@ -67,8 +68,8 @@ func formatErrorResponse(resp entity.GatewayResponse) string {
 
 func formatStatusResponse(label string, resp entity.GatewayResponse, showIDs bool) string {
 	var out strings.Builder
-	fmt.Fprintf(&out, "%s: %s\n", label, Sanitize(firstNotEmpty(resp.Message, "The gateway returned no message.")))
-	if showIDs {
+	fmt.Fprintf(&out, "%s: %s\n", label, Sanitize(firstNotEmpty(resp.Message, "I'm here — could you tell me a little more about what you need?")))
+	if showIDs && hasResponseDetails(resp) {
 		if ids := formatIDs(resp); ids != "" {
 			fmt.Fprintf(&out, "ids: %s\n", ids)
 		}
@@ -78,6 +79,11 @@ func formatStatusResponse(label string, resp entity.GatewayResponse, showIDs boo
 	writeSection(&out, "conflicts", formatConflicts(resp.Conflicts))
 	writeSection(&out, "next", formatLines(resp.NextActions))
 	return strings.TrimRight(out.String(), "\n")
+}
+
+func hasResponseDetails(resp entity.GatewayResponse) bool {
+	return len(resp.Tasks) > 0 || len(resp.Artifacts) > 0 || len(resp.Conflicts) > 0 ||
+		resp.RunID != "" || resp.SeriesID != "" || resp.TargetID != ""
 }
 
 func formatConfirmationResponse(resp entity.GatewayResponse) string {

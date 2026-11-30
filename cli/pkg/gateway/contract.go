@@ -2,6 +2,6 @@
 package gateway
 
 const (
-	ServiceName         = "gateway.v1.GatewayService"
+	ServiceName         = "gateway.GatewayService"
 	HandleRequestMethod = "/" + ServiceName + "/HandleRequest"
 )

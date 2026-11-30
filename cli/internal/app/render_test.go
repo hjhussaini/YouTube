@@ -36,6 +36,23 @@ func TestFormatResponseRedactsSecretsInRawMode(t *testing.T) {
 	}
 }
 
+func TestFormatResponseKeepsConversationHuman(t *testing.T) {
+	t.Parallel()
+
+	resp := entity.GatewayResponse{
+		Status:  entity.StatusCompleted,
+		Message: "Hey! Good to see you.",
+		UserID:  "7fa1ec90-0000-0000-0000-000000000000",
+	}
+	got := FormatResponse(resp, false)
+	if !strings.Contains(got, "assistant: Hey! Good to see you.") {
+		t.Fatalf("FormatResponse missing conversational reply: %s", got)
+	}
+	if strings.Contains(got, "ids:") {
+		t.Fatalf("conversational reply leaked technical ids: %s", got)
+	}
+}
+
 func TestFormatResponseShowsConfirmationHint(t *testing.T) {
 	t.Parallel()
 
