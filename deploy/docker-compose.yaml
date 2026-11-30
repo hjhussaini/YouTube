@@ -32,6 +32,10 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+    volumes:
+      - ../auth-server/migration/schema.sql:/seed/auth-schema.sql:ro
+      - ../auth-server/migration/seed.sql:/seed/auth-seed.sql:ro
+      - ../mcp-db/migration/schema.sql:/seed/mcp-schema.sql:ro
     entrypoint: ["sh", "-c"]
     command:
       - |
@@ -39,6 +43,9 @@ services:
         psql -v ON_ERROR_STOP=1 -c 'CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA public'
         psql -v ON_ERROR_STOP=1 -c 'CREATE SCHEMA IF NOT EXISTS auth'
         psql -v ON_ERROR_STOP=1 -c 'CREATE SCHEMA IF NOT EXISTS mcp'
+        PGOPTIONS='-csearch_path=auth,public' psql -v ON_ERROR_STOP=1 -f /seed/auth-schema.sql
+        PGOPTIONS='-csearch_path=mcp,public' psql -v ON_ERROR_STOP=1 -f /seed/mcp-schema.sql
+        psql -v ON_ERROR_STOP=1 -f /seed/auth-seed.sql
     networks:
       - youtube
 
@@ -67,14 +74,14 @@ services:
       context: ../auth-server
       dockerfile: ../deploy/Dockerfile.go
     restart: unless-stopped
+    env_file:
+      - .env
     environment:
       AUTH_GRPC_ADDRESS: :9091
       DATABASE_URL: 'postgres://${POSTGRES_USER:-youtube}:${POSTGRES_PASSWORD:-youtube}@postgres:5432/${POSTGRES_DB:-youtube}?sslmode=disable&options=-csearch_path%3Dauth%2Cpublic'
       AUTH_JWT_PRIVATE_KEY_FILE: /etc/youtube/jwt/jwt.pem
       AUTH_JWT_KID: ${AUTH_JWT_KID:-youtube-dev-key}
       AUTH_JWT_AUDIENCE: ${AUTH_JWT_AUDIENCE:-youtube-platform}
-      AUTH_BOOTSTRAP_ADMIN_USERNAME: ${AUTH_BOOTSTRAP_ADMIN_USERNAME:-admin}
-      AUTH_BOOTSTRAP_ADMIN_PASSWORD: ${AUTH_BOOTSTRAP_ADMIN_PASSWORD:-admin}
       AUTH_LOG_LEVEL: ${LOG_LEVEL:-info}
     ports:
       - "${AUTH_PORT:-9091}:9091"
@@ -120,6 +127,8 @@ services:
     build:
       context: ../character-agent
     restart: unless-stopped
+    env_file:
+      - .env
     environment:
       GRPC_ADDRESS: :9093
       MCP_DB_URL: http://mcp-db:8080/mcp
@@ -128,12 +137,15 @@ services:
       OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://ollama.com/v1}
       OPENAI_MODEL: ${OPENAI_MODEL:-gemma4}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      SYSTEM_PROMPT_FILE: /prompts/character-agent.md
       A2A_TLS: "false"
       STORY_AGENT_ADDRESS: story-agent:9094
       CONTINUITY_AGENT_ADDRESS: continuity-agent:9095
       LOG_LEVEL: ${LOG_LEVEL:-info}
     ports:
       - "${CHARACTER_AGENT_PORT:-9093}:9093"
+    volumes:
+      - ./prompts:/prompts:ro
     depends_on:
       - mcp-db
     networks:
@@ -147,6 +159,8 @@ services:
     profiles:
       - unimplemented
     restart: unless-stopped
+    env_file:
+      - .env
     environment:
       GRPC_ADDRESS: :9094
       MCP_DB_URL: http://mcp-db:8080/mcp
@@ -155,12 +169,15 @@ services:
       OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://ollama.com/v1}
       OPENAI_MODEL: ${OPENAI_MODEL:-gemma4}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      SYSTEM_PROMPT_FILE: /prompts/story-agent.md
       A2A_TLS: "false"
       CHARACTER_AGENT_ADDRESS: character-agent:9093
       CONTINUITY_AGENT_ADDRESS: continuity-agent:9095
       LOG_LEVEL: ${LOG_LEVEL:-info}
     ports:
       - "${STORY_AGENT_PORT:-9094}:9094"
+    volumes:
+      - ./prompts:/prompts:ro
     depends_on:
       - mcp-db
     networks:
@@ -175,6 +192,8 @@ services:
     profiles:
       - unimplemented
     restart: unless-stopped
+    env_file:
+      - .env
     environment:
       GRPC_ADDRESS: :9095
       MCP_DB_URL: http://mcp-db:8080/mcp
@@ -183,12 +202,15 @@ services:
       OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://ollama.com/v1}
       OPENAI_MODEL: ${OPENAI_MODEL:-gemma4}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      SYSTEM_PROMPT_FILE: /prompts/continuity-agent.md
       A2A_TLS: "false"
       CHARACTER_AGENT_ADDRESS: character-agent:9093
       STORY_AGENT_ADDRESS: story-agent:9094
       LOG_LEVEL: ${LOG_LEVEL:-info}
     ports:
       - "${CONTINUITY_AGENT_PORT:-9095}:9095"
+    volumes:
+      - ./prompts:/prompts:ro
     depends_on:
       - mcp-db
     networks:
