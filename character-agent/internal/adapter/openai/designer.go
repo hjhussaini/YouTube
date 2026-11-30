@@ -16,18 +16,20 @@ import (
 
 // Options configures the chat completion adapter.
 type Options struct {
-	BaseURL string
-	APIKey  string
-	Model   string
-	Timeout time.Duration
+	BaseURL      string
+	APIKey       string
+	Model        string
+	SystemPrompt string
+	Timeout      time.Duration
 }
 
 // Designer generates definitions through an OpenAI-compatible chat API.
 type Designer struct {
-	endpoint string
-	apiKey   string
-	model    string
-	client   *http.Client
+	endpoint     string
+	apiKey       string
+	model        string
+	systemPrompt string
+	client       *http.Client
 }
 
 // New creates a Designer.
@@ -37,11 +39,19 @@ func New(opts Options) *Designer {
 		timeout = 30 * time.Second
 	}
 	return &Designer{
-		endpoint: chatEndpoint(opts.BaseURL),
-		apiKey:   opts.APIKey,
-		model:    opts.Model,
-		client:   &http.Client{Timeout: timeout},
+		endpoint:     chatEndpoint(opts.BaseURL),
+		apiKey:       opts.APIKey,
+		model:        opts.Model,
+		systemPrompt: strings.TrimSpace(opts.SystemPrompt),
+		client:       &http.Client{Timeout: timeout},
 	}
+}
+
+func (d *Designer) prompt(fallback string) string {
+	if d.systemPrompt != "" {
+		return d.systemPrompt
+	}
+	return fallback
 }
 
 type chatMessage struct {
@@ -109,7 +119,7 @@ Describe only what is visibly present. Do not invent facts.`
 // Define generates a new character definition.
 func (d *Designer) Define(ctx context.Context, input entity.DesignInput) (entity.Design, error) {
 	user := definePrompt(input)
-	text, err := d.complete(ctx, systemPrompt, user, nil)
+	text, err := d.complete(ctx, d.prompt(systemPrompt), user, nil)
 	if err != nil {
 		return entity.Design{}, fmt.Errorf("define character: %w", err)
 	}
@@ -123,7 +133,7 @@ func (d *Designer) Define(ctx context.Context, input entity.DesignInput) (entity
 // Revise generates a new version from an existing definition.
 func (d *Designer) Revise(ctx context.Context, input entity.DesignInput) (entity.Design, error) {
 	user := revisePrompt(input)
-	text, err := d.complete(ctx, systemPrompt, user, nil)
+	text, err := d.complete(ctx, d.prompt(systemPrompt), user, nil)
 	if err != nil {
 		return entity.Design{}, fmt.Errorf("revise character: %w", err)
 	}
@@ -149,8 +159,8 @@ func (d *Designer) AnalyzeReferences(ctx context.Context, images []entity.Refere
 			notes = append(notes, fmt.Sprintf("%s reference: %s", image.Kind, image.Description))
 		}
 	}
-	user := "Analyze these reference images. " + strings.Join(notes, " ")
-	text, err := d.complete(ctx, referencePrompt, user, urls)
+	user := "Task: ANALYZE_REFERENCE\nAnalyze these reference images. " + strings.Join(notes, " ")
+	text, err := d.complete(ctx, d.prompt(referencePrompt), user, urls)
 	if err != nil {
 		return nil, fmt.Errorf("analyze references: %w", err)
 	}
@@ -291,6 +301,11 @@ func decodeObject(raw string) (map[string]any, error) {
 }
 
 func definePrompt(input entity.DesignInput) string {
+	parts := append([]string{"Task: DEFINE_CHARACTER"}, defineDetails(input)...)
+	return strings.Join(parts, "\n")
+}
+
+func defineDetails(input entity.DesignInput) []string {
 	parts := []string{"Character brief: " + input.Brief}
 	if input.Series.Name != "" {
 		parts = append(parts, "Series: "+input.Series.Name)
@@ -321,17 +336,19 @@ func definePrompt(input entity.DesignInput) string {
 		encoded, _ := json.Marshal(input.Observations)
 		parts = append(parts, "Reference analysis (visual ground truth): "+string(encoded))
 	}
-	return strings.Join(parts, "\n")
+	return parts
 }
 
 func revisePrompt(input entity.DesignInput) string {
 	current, _ := json.Marshal(input.Current)
-	return strings.Join([]string{
+	parts := []string{
+		"Task: REVISE_CHARACTER",
 		"Edit instruction: " + input.EditInstruction,
 		"Approved current definition: " + string(current),
-		definePrompt(input),
-		"Create a new complete definition. Preserve every trait not explicitly changed.",
-	}, "\n")
+	}
+	parts = append(parts, defineDetails(input)...)
+	parts = append(parts, "Create a new complete definition. Preserve every trait not explicitly changed.")
+	return strings.Join(parts, "\n")
 }
 
 func chatEndpoint(baseURL string) string {

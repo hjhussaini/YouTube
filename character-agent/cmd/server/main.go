@@ -45,10 +45,11 @@ func run() int {
 		Timeout:   cfg.RequestTimeout,
 	})
 	designer := openai.New(openai.Options{
-		BaseURL: cfg.OpenAIBaseURL,
-		APIKey:  cfg.OpenAIAPIKey,
-		Model:   cfg.OpenAIModel,
-		Timeout: cfg.RequestTimeout,
+		BaseURL:      cfg.OpenAIBaseURL,
+		APIKey:       cfg.OpenAIAPIKey,
+		Model:        cfg.OpenAIModel,
+		SystemPrompt: cfg.SystemPrompt,
+		Timeout:      cfg.RequestTimeout,
 	})
 
 	consultants := make(map[string]*a2a.Client)
