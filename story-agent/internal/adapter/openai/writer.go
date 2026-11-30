@@ -16,18 +16,20 @@ import (
 
 // Options configures the chat completion adapter.
 type Options struct {
-	BaseURL string
-	APIKey  string
-	Model   string
-	Timeout time.Duration
+	BaseURL      string
+	APIKey       string
+	Model        string
+	SystemPrompt string
+	Timeout      time.Duration
 }
 
 // Writer generates stories through an OpenAI-compatible chat API.
 type Writer struct {
-	endpoint string
-	apiKey   string
-	model    string
-	client   *http.Client
+	endpoint     string
+	apiKey       string
+	model        string
+	systemPrompt string
+	client       *http.Client
 }
 
 // New creates a Writer.
@@ -37,11 +39,19 @@ func New(opts Options) *Writer {
 		timeout = 30 * time.Second
 	}
 	return &Writer{
-		endpoint: chatEndpoint(opts.BaseURL),
-		apiKey:   opts.APIKey,
-		model:    opts.Model,
-		client:   &http.Client{Timeout: timeout},
+		endpoint:     chatEndpoint(opts.BaseURL),
+		apiKey:       opts.APIKey,
+		model:        opts.Model,
+		systemPrompt: strings.TrimSpace(opts.SystemPrompt),
+		client:       &http.Client{Timeout: timeout},
 	}
+}
+
+func (w *Writer) prompt() string {
+	if w.systemPrompt != "" {
+		return w.systemPrompt
+	}
+	return systemPrompt
 }
 
 type chatMessage struct {
@@ -86,7 +96,7 @@ Rules:
 
 // Write generates a new story draft.
 func (w *Writer) Write(ctx context.Context, input entity.WriteInput) (entity.Draft, error) {
-	text, err := w.complete(ctx, systemPrompt, writePrompt(input))
+	text, err := w.complete(ctx, w.prompt(), writePrompt(input))
 	if err != nil {
 		return entity.Draft{}, fmt.Errorf("write story: %w", err)
 	}
@@ -99,7 +109,7 @@ func (w *Writer) Write(ctx context.Context, input entity.WriteInput) (entity.Dra
 
 // Revise generates a revised story draft.
 func (w *Writer) Revise(ctx context.Context, input entity.WriteInput) (entity.Draft, error) {
-	text, err := w.complete(ctx, systemPrompt, revisePrompt(input))
+	text, err := w.complete(ctx, w.prompt(), revisePrompt(input))
 	if err != nil {
 		return entity.Draft{}, fmt.Errorf("revise story: %w", err)
 	}
@@ -218,6 +228,10 @@ func decodeObject(raw string) (map[string]any, error) {
 }
 
 func writePrompt(input entity.WriteInput) string {
+	return strings.Join([]string{"Task: WRITE_STORY", writeDetails(input)}, "\n")
+}
+
+func writeDetails(input entity.WriteInput) string {
 	parts := []string{
 		"Episode idea: " + input.EpisodeIdea,
 		"Series purpose: " + input.SeriesPurpose,
@@ -265,9 +279,10 @@ func writePrompt(input entity.WriteInput) string {
 func revisePrompt(input entity.WriteInput) string {
 	current, _ := json.Marshal(input.Current)
 	return strings.Join([]string{
+		"Task: REVISE_STORY",
 		"Edit instruction: " + input.EditInstruction,
 		"Current draft: " + string(current),
-		writePrompt(input),
+		writeDetails(input),
 		"Create a new complete draft. Preserve every detail not explicitly changed.",
 	}, "\n")
 }
