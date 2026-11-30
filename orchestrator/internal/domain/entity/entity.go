@@ -1,7 +1,10 @@
 // Package entity contains orchestrator workflow data and domain behavior.
 package entity
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 const (
 	StatusAuthRequired         = "auth_required"
@@ -96,9 +99,13 @@ func AuthRequired(message string) Response {
 	return Response{Status: StatusAuthRequired, ErrorCode: "auth_required", Message: message}
 }
 
-// NeedsInput builds a response asking for missing workflow inputs.
+// NeedsInput builds a human-readable response asking for missing workflow inputs.
 func NeedsInput(userID string, questions []string) Response {
-	return Response{Status: StatusNeedsInput, UserID: userID, NextActions: questions}
+	message := "I need a little more information to continue."
+	if len(questions) > 0 {
+		message = strings.Join(questions, " ")
+	}
+	return Response{Status: StatusNeedsInput, UserID: userID, Message: message, NextActions: questions}
 }
 
 // ErrorResponse builds a structured failure response.

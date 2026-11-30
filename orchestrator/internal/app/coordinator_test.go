@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"reflect"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -287,6 +288,41 @@ func TestHandleNeedsInput(t *testing.T) {
 			}
 			if len(resp.NextActions) == 0 {
 				t.Fatal("expected clarifying questions")
+			}
+			if strings.TrimSpace(resp.Message) == "" {
+				t.Fatal("expected a human-readable message")
+			}
+		})
+	}
+}
+
+func TestHandleConversationalMessage(t *testing.T) {
+	tests := []struct {
+		name    string
+		message string
+	}{
+		{name: "greeting", message: "Hey there!"},
+		{name: "identity", message: "who are you?"},
+		{name: "capabilities", message: "what can you do?"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFixture()
+			resp, err := f.service.Handle(context.Background(), entity.Request{
+				UserID:  "user-1",
+				Payload: map[string]any{"message": tt.message},
+			})
+			if err != nil {
+				t.Fatalf("Handle returned error: %v", err)
+			}
+			if resp.Status != entity.StatusCompleted {
+				t.Fatalf("status = %q, want %q", resp.Status, entity.StatusCompleted)
+			}
+			if strings.TrimSpace(resp.Message) == "" {
+				t.Fatal("expected a conversational reply")
+			}
+			if len(f.runs.runs) != 0 {
+				t.Fatalf("conversational message created %d workflow runs", len(f.runs.runs))
 			}
 		})
 	}

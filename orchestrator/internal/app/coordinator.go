@@ -42,13 +42,13 @@ func (c *Coordinator) Handle(ctx context.Context, req entity.Request) (entity.Re
 		return c.resume(ctx, userID, runID, payload)
 	}
 	if decision := stringField(payload, "decision"); decision != "" {
-		return entity.NeedsInput(userID, []string{"run_id is required to apply a decision."}), nil
+		return entity.NeedsInput(userID, []string{"I can apply that decision. Which workflow run is it for?"}), nil
 	}
 	return c.start(ctx, userID, payload)
 }
 
 func (c *Coordinator) start(ctx context.Context, userID string, payload map[string]any) (entity.Response, error) {
-	goal := stringField(payload, "goal", "task")
+	goal := strings.ToLower(stringField(payload, "goal", "task"))
 	switch goal {
 	case entity.GoalCreateSeries:
 		return c.createSeries(ctx, userID, payload)
@@ -56,30 +56,41 @@ func (c *Coordinator) start(ctx context.Context, userID string, payload map[stri
 		return c.defineCharacter(ctx, userID, payload)
 	case entity.GoalProduceEpisode:
 		return c.produceEpisode(ctx, userID, payload)
-	default:
-		if hasCharacterBrief(payload) {
-			goal = entity.GoalDefineCharacter
-		} else if hasSeriesCreation(payload) {
-			goal = entity.GoalCreateSeries
-		} else {
-			goal = entity.GoalProduceEpisode
-		}
-		switch goal {
-		case entity.GoalCreateSeries:
-			return c.createSeries(ctx, userID, payload)
-		case entity.GoalDefineCharacter:
-			return c.defineCharacter(ctx, userID, payload)
-		default:
-			return c.produceEpisode(ctx, userID, payload)
-		}
 	}
+
+	if hasCharacterBrief(payload) {
+		return c.defineCharacter(ctx, userID, payload)
+	}
+	if hasSeriesCreation(payload) {
+		return c.createSeries(ctx, userID, payload)
+	}
+
+	// A greeting or simple question is conversation, not a broken workflow.
+	// Answer it naturally instead of asking for a series_id.
+	if reply, ok := conversationalReply(userID, payload); ok {
+		return reply, nil
+	}
+
+	if hasWorkflowContext(payload) {
+		return c.produceEpisode(ctx, userID, payload)
+	}
+
+	return entity.NeedsInput(userID, []string{
+		"I'd be glad to help with that. Tell me whether you want to start a series, work on a character, or add an episode, and I'll take it from there.",
+	}), nil
+}
+
+func hasWorkflowContext(payload map[string]any) bool {
+	return stringField(payload, "episode_idea", "idea") != "" ||
+		stringField(payload, "series_id") != "" ||
+		intField(payload, "episode_number") > 0
 }
 
 func (c *Coordinator) createSeries(ctx context.Context, userID string, payload map[string]any) (entity.Response, error) {
 	name := stringField(payload, "name", "series_name")
 	purpose := stringField(payload, "purpose", "series_purpose")
 	if name == "" || purpose == "" {
-		return entity.NeedsInput(userID, []string{"Provide a series name and purpose.", "Optional: tone, target_audience, language, art_style."}), nil
+		return entity.NeedsInput(userID, []string{"What should we call the series, and what is it about?", "You can also tell me the tone, audience, language, or art style if you have a preference."}), nil
 	}
 	series, err := c.content.CreateSeries(ctx, userID, entity.SeriesInput{
 		Name:     name,
@@ -109,7 +120,7 @@ func (c *Coordinator) createSeries(ctx context.Context, userID string, payload m
 func (c *Coordinator) defineCharacter(ctx context.Context, userID string, payload map[string]any) (entity.Response, error) {
 	brief := stringField(payload, "character_brief", "brief", "message")
 	if brief == "" {
-		return entity.NeedsInput(userID, []string{"Provide a character_brief describing the character."}), nil
+		return entity.NeedsInput(userID, []string{"Tell me about the character you'd like to create — their role, look, and personality."}), nil
 	}
 	payload["character_brief"] = brief
 	seriesID := stringField(payload, "series_id")
@@ -141,7 +152,7 @@ func (c *Coordinator) defineCharacter(ctx context.Context, userID string, payloa
 func (c *Coordinator) produceEpisode(ctx context.Context, userID string, payload map[string]any) (entity.Response, error) {
 	seriesID := stringField(payload, "series_id")
 	if seriesID == "" {
-		return entity.NeedsInput(userID, []string{"Provide a series_id."}), nil
+		return entity.NeedsInput(userID, []string{"Which series should this episode belong to?"}), nil
 	}
 	series, err := c.content.GetSeries(ctx, userID, seriesID)
 	if err != nil {
@@ -149,11 +160,11 @@ func (c *Coordinator) produceEpisode(ctx context.Context, userID string, payload
 	}
 	idea := stringField(payload, "episode_idea", "idea", "message")
 	if idea == "" {
-		return entity.NeedsInput(userID, []string{"Provide an episode_idea for this episode."}), nil
+		return entity.NeedsInput(userID, []string{"What's the idea for this episode?"}), nil
 	}
 	episodeNumber := intField(payload, "episode_number")
 	if episodeNumber <= 0 {
-		return entity.NeedsInput(userID, []string{"Provide an episode_number."}), nil
+		return entity.NeedsInput(userID, []string{"Which episode number is this?"}), nil
 	}
 	payload["episode_idea"] = idea
 	payload["episode_number"] = episodeNumber
