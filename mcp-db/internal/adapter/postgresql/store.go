@@ -2,17 +2,14 @@ package postgresql
 
 import (
 	"context"
-	"embed"
 	"errors"
 	"strings"
 
 	"github.com/SaaS/YouTube/mcp-db/internal/domain/entity"
+	"github.com/SaaS/YouTube/mcp-db/migration"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
-
-//go:embed schema.sql
-var schemaFiles embed.FS
 
 type Store struct {
 	pool *pgxpool.Pool
@@ -35,7 +32,7 @@ func (s *Store) Close() { s.pool.Close() }
 func (s *Store) Pool() *pgxpool.Pool { return s.pool }
 
 func (s *Store) Migrate(ctx context.Context) error {
-	schema, err := schemaFiles.ReadFile("schema.sql")
+	schema, err := migration.Files.ReadFile("schema.sql")
 	if err != nil {
 		return err
 	}
