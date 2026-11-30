@@ -3,17 +3,14 @@ package postgresql
 import (
 	"context"
 	"database/sql"
-	"embed"
 	"errors"
 	"strings"
 
 	"github.com/SaaS/YouTube/auth-server/internal/domain/entity"
+	"github.com/SaaS/YouTube/auth-server/migration"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
-
-//go:embed schema.sql
-var schemaFiles embed.FS
 
 const userFields = `id::text, username, email, display_name, role, status, created_at::text, updated_at::text`
 const sessionFields = `id::text, user_id::text, jti::text, refresh_token_hash,
@@ -38,7 +35,7 @@ func New(ctx context.Context, dsn string) (*Store, error) {
 func (s *Store) Close() { s.pool.Close() }
 
 func (s *Store) Migrate(ctx context.Context) error {
-	schema, err := schemaFiles.ReadFile("schema.sql")
+	schema, err := migration.Files.ReadFile("schema.sql")
 	if err != nil {
 		return err
 	}
