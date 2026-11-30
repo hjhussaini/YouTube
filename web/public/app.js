@@ -216,8 +216,18 @@ function showLogin(message = '') {
   els['login-view'].hidden = false;
   els['shell'].hidden = true;
   els['login-error'].textContent = message;
-  qs('username').focus();
+  focusLoginField();
   renderChrome();
+}
+
+function focusLoginField() {
+  const username = qs('username');
+  if (!username || els['login-view'].hidden) return;
+  requestAnimationFrame(() => {
+    username.focus({ preventScroll: true });
+    const end = username.value.length;
+    try { username.setSelectionRange(end, end); } catch {}
+  });
 }
 
 function showShell() {
