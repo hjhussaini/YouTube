@@ -36,7 +36,7 @@ func run() int {
 	defer stop()
 
 	store := mcpdb.New(mcpdb.Options{Endpoint: cfg.MCPDBURL, Token: cfg.MCPDBToken, SessionID: cfg.MCPDBSessionID, Timeout: cfg.RequestTimeout})
-	analyzer := openai.New(openai.Options{BaseURL: cfg.OpenAIBaseURL, APIKey: cfg.OpenAIAPIKey, Model: cfg.OpenAIModel, Timeout: cfg.RequestTimeout})
+	analyzer := openai.New(openai.Options{BaseURL: cfg.OpenAIBaseURL, APIKey: cfg.OpenAIAPIKey, Model: cfg.OpenAIModel, SystemPrompt: cfg.SystemPrompt, Timeout: cfg.RequestTimeout})
 
 	consultants := make(map[string]*a2a.Client)
 	for name, address := range map[string]string{contract.AgentStory: cfg.StoryAgentAddr, contract.AgentCharacter: cfg.CharacterAgentAddr} {

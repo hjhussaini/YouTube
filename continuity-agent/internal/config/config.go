@@ -13,23 +13,25 @@ import (
 
 // Config holds runtime configuration.
 type Config struct {
-	Address           string
-	LogLevel          string
-	ServerTLSCertFile string
-	ServerTLSKeyFile  string
-	MCPDBURL          string
-	MCPDBToken        string
-	MCPDBSessionID    string
-	OpenAIAPIKey      string
-	OpenAIBaseURL     string
-	OpenAIModel       string
-	ConnectTimeout    time.Duration
-	RequestTimeout    time.Duration
-	StoryAgentAddr    string
+	Address            string
+	LogLevel           string
+	ServerTLSCertFile  string
+	ServerTLSKeyFile   string
+	MCPDBURL           string
+	MCPDBToken         string
+	MCPDBSessionID     string
+	OpenAIAPIKey       string
+	OpenAIBaseURL      string
+	OpenAIModel        string
+	SystemPromptFile   string
+	SystemPrompt       string
+	ConnectTimeout     time.Duration
+	RequestTimeout     time.Duration
+	StoryAgentAddr     string
 	CharacterAgentAddr string
-	A2ATLS            bool
-	A2ACAFile         string
-	A2AMethod         string
+	A2ATLS             bool
+	A2ACAFile          string
+	A2AMethod          string
 }
 
 // Load reads and validates configuration.
@@ -45,6 +47,7 @@ func Load() (Config, error) {
 		OpenAIAPIKey:       strings.TrimSpace(os.Getenv("OPENAI_API_KEY")),
 		OpenAIBaseURL:      envOr("OPENAI_BASE_URL", "https://ollama.com/v1"),
 		OpenAIModel:        envOr("OPENAI_MODEL", "gemma4"),
+		SystemPromptFile:   strings.TrimSpace(os.Getenv("SYSTEM_PROMPT_FILE")),
 		ConnectTimeout:     5 * time.Second,
 		RequestTimeout:     30 * time.Second,
 		StoryAgentAddr:     envOr("STORY_AGENT_ADDRESS", "story-agent:9094"),
@@ -63,7 +66,25 @@ func Load() (Config, error) {
 	if cfg.A2ATLS, err = envBool("A2A_TLS", cfg.A2ATLS); err != nil {
 		return Config{}, err
 	}
+	if cfg.SystemPrompt, err = loadPrompt(cfg.SystemPromptFile); err != nil {
+		return Config{}, err
+	}
 	return cfg, cfg.Validate()
+}
+
+func loadPrompt(path string) (string, error) {
+	if strings.TrimSpace(path) == "" {
+		return "", nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("read system prompt %s: %w", path, err)
+	}
+	text := strings.TrimSpace(string(data))
+	if text == "" {
+		return "", fmt.Errorf("system prompt %s is empty", path)
+	}
+	return text, nil
 }
 
 // Validate checks required configuration values.

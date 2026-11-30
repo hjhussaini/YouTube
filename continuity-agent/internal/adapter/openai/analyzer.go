@@ -15,17 +15,19 @@ import (
 )
 
 type Options struct {
-	BaseURL string
-	APIKey  string
-	Model   string
-	Timeout time.Duration
+	BaseURL      string
+	APIKey       string
+	Model        string
+	SystemPrompt string
+	Timeout      time.Duration
 }
 
 type Analyzer struct {
-	endpoint string
-	apiKey   string
-	model    string
-	client   *http.Client
+	endpoint     string
+	apiKey       string
+	model        string
+	systemPrompt string
+	client       *http.Client
 }
 
 func New(opts Options) *Analyzer {
@@ -33,7 +35,20 @@ func New(opts Options) *Analyzer {
 	if timeout <= 0 {
 		timeout = 30 * time.Second
 	}
-	return &Analyzer{endpoint: chatEndpoint(opts.BaseURL), apiKey: opts.APIKey, model: opts.Model, client: &http.Client{Timeout: timeout}}
+	return &Analyzer{
+		endpoint:     chatEndpoint(opts.BaseURL),
+		apiKey:       opts.APIKey,
+		model:        opts.Model,
+		systemPrompt: strings.TrimSpace(opts.SystemPrompt),
+		client:       &http.Client{Timeout: timeout},
+	}
+}
+
+func (a *Analyzer) prompt(fallback string) string {
+	if a.systemPrompt != "" {
+		return a.systemPrompt
+	}
+	return fallback
 }
 
 type chatMessage struct {
@@ -98,7 +113,7 @@ Rules:
 - Do not propose canon from drafts; the caller only invokes this for approved artifacts.`
 
 func (a *Analyzer) Validate(ctx context.Context, input entity.ValidationInput) (entity.ValidationReport, error) {
-	text, err := a.complete(ctx, validatePrompt, validationUserPrompt(input))
+	text, err := a.complete(ctx, a.prompt(validatePrompt), "Task: VALIDATE\n"+validationUserPrompt(input))
 	if err != nil {
 		return entity.ValidationReport{}, fmt.Errorf("validate continuity: %w", err)
 	}
@@ -139,7 +154,7 @@ func (a *Analyzer) Validate(ctx context.Context, input entity.ValidationInput) (
 }
 
 func (a *Analyzer) ExtractCanon(ctx context.Context, input entity.CanonInput) ([]entity.CanonUpdate, error) {
-	text, err := a.complete(ctx, extractPrompt, canonUserPrompt(input))
+	text, err := a.complete(ctx, a.prompt(extractPrompt), "Task: EXTRACT_CANON\n"+canonUserPrompt(input))
 	if err != nil {
 		return nil, fmt.Errorf("extract canon: %w", err)
 	}
