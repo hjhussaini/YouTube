@@ -141,6 +141,7 @@ func (f *fakeRuns) ListApprovals(_ context.Context, userID string, runID string)
 type fakeContent struct {
 	seriesStatuses map[string]string
 	episodes       int
+	lastSeries     entity.SeriesInput
 }
 
 func newFakeContent() *fakeContent {
@@ -155,6 +156,7 @@ func (f *fakeContent) GetSeries(_ context.Context, _ string, seriesID string) (e
 }
 
 func (f *fakeContent) CreateSeries(_ context.Context, _ string, input entity.SeriesInput) (entity.Series, error) {
+	f.lastSeries = input
 	return entity.Series{ID: "series-1", Purpose: input.Purpose}, nil
 }
 
@@ -286,13 +288,152 @@ func TestHandleNeedsInput(t *testing.T) {
 			if resp.Status != entity.StatusNeedsInput {
 				t.Fatalf("status = %q, want %q", resp.Status, entity.StatusNeedsInput)
 			}
-			if len(resp.NextActions) == 0 {
-				t.Fatal("expected clarifying questions")
-			}
 			if strings.TrimSpace(resp.Message) == "" {
 				t.Fatal("expected a human-readable message")
 			}
+			if len(resp.NextActions) != 0 {
+				t.Fatalf("next actions = %v, want none (message already contains the question)", resp.NextActions)
+			}
 		})
+	}
+}
+
+func TestHandleSeriesIntentAsksForDetails(t *testing.T) {
+	f := newFixture()
+	resp, err := f.service.Handle(context.Background(), entity.Request{
+		UserID:  "user-1",
+		Payload: map[string]any{"message": "Start a series"},
+	})
+	if err != nil {
+		t.Fatalf("Handle returned error: %v", err)
+	}
+	if resp.Status != entity.StatusNeedsInput {
+		t.Fatalf("status = %q, want %q", resp.Status, entity.StatusNeedsInput)
+	}
+	if !strings.Contains(strings.ToLower(resp.Message), "call the series") {
+		t.Fatalf("message = %q, want a request for the series name and purpose", resp.Message)
+	}
+	if len(f.runs.runs) != 0 {
+		t.Fatalf("series intent created %d workflow runs", len(f.runs.runs))
+	}
+}
+
+func TestHandleSeriesPurposeFollowUp(t *testing.T) {
+	f := newFixture()
+	messages := []any{
+		map[string]any{"role": "user", "content": "Start a series"},
+		map[string]any{"role": "assistant", "content": "assistant: What should we call the series, and what is it about?"},
+	}
+	resp, err := f.service.Handle(context.Background(), entity.Request{UserID: "user-1", Payload: map[string]any{
+		"message":  "The series is about teaching English to non-native English speakers",
+		"messages": messages,
+	}})
+	if err != nil {
+		t.Fatalf("Handle returned error: %v", err)
+	}
+	if resp.Status != entity.StatusNeedsInput {
+		t.Fatalf("status = %q, want %q", resp.Status, entity.StatusNeedsInput)
+	}
+	if !strings.Contains(strings.ToLower(resp.Message), "call the series") {
+		t.Fatalf("message = %q, want a request for the series name", resp.Message)
+	}
+	if len(f.runs.runs) != 0 {
+		t.Fatalf("incomplete series details created %d workflow runs", len(f.runs.runs))
+	}
+}
+
+func TestHandleSeriesFollowUpCreatesSeries(t *testing.T) {
+	f := newFixture()
+	messages := []any{
+		map[string]any{"role": "user", "content": "Start a series"},
+		map[string]any{"role": "assistant", "content": "assistant: What should we call the series, and what is it about?"},
+		map[string]any{"role": "user", "content": "The series is about teaching English to non-native English speakers"},
+		map[string]any{"role": "assistant", "content": "assistant: Got it. What should we call the series?"},
+	}
+	resp, err := f.service.Handle(context.Background(), entity.Request{UserID: "user-1", Payload: map[string]any{
+		"message":  "English Made Easy",
+		"messages": messages,
+	}})
+	if err != nil {
+		t.Fatalf("Handle returned error: %v", err)
+	}
+	if resp.Status != entity.StatusCompleted {
+		t.Fatalf("status = %q, want %q; error=%s", resp.Status, entity.StatusCompleted, resp.Error)
+	}
+	if resp.SeriesID == "" {
+		t.Fatal("expected a created series id")
+	}
+	if f.content.(*fakeContent).lastSeries.Name != "English Made Easy" {
+		t.Fatalf("series name = %q, want English Made Easy", f.content.(*fakeContent).lastSeries.Name)
+	}
+	if f.content.(*fakeContent).lastSeries.Purpose != "teaching English to non-native English speakers" {
+		t.Fatalf("series purpose = %q", f.content.(*fakeContent).lastSeries.Purpose)
+	}
+}
+
+func TestHandleFreshSeriesDoesNotReuseOldDetails(t *testing.T) {
+	f := newFixture()
+	messages := []any{
+		map[string]any{"role": "user", "content": "Start a series"},
+		map[string]any{"role": "assistant", "content": "assistant: What should we call the series, and what is it about?"},
+		map[string]any{"role": "user", "content": "The series is about teaching English"},
+		map[string]any{"role": "assistant", "content": "assistant: Got it. What should we call the series?"},
+		map[string]any{"role": "user", "content": "English Made Easy"},
+		map[string]any{"role": "assistant", "content": "assistant: Series created. Provide an episode idea or a character brief to continue."},
+	}
+	resp, err := f.service.Handle(context.Background(), entity.Request{UserID: "user-1", Payload: map[string]any{
+		"message":  "Start a series",
+		"messages": messages,
+	}})
+	if err != nil {
+		t.Fatalf("Handle returned error: %v", err)
+	}
+	if resp.Status != entity.StatusNeedsInput {
+		t.Fatalf("status = %q, want %q", resp.Status, entity.StatusNeedsInput)
+	}
+	if !strings.Contains(strings.ToLower(resp.Message), "call the series") {
+		t.Fatalf("message = %q, want a request for new series details", resp.Message)
+	}
+	if len(f.runs.runs) != 0 {
+		t.Fatalf("fresh series request reused old details and created %d runs", len(f.runs.runs))
+	}
+}
+
+func TestHandleCharacterIntentWithTypoAsksForBrief(t *testing.T) {
+	f := newFixture()
+	resp, err := f.service.Handle(context.Background(), entity.Request{UserID: "user-1", Payload: map[string]any{
+		"message":   "Work on a chacter",
+		"series_id": "series-1",
+	}})
+	if err != nil {
+		t.Fatalf("Handle returned error: %v", err)
+	}
+	if resp.Status != entity.StatusNeedsInput {
+		t.Fatalf("status = %q, want %q", resp.Status, entity.StatusNeedsInput)
+	}
+	if !strings.Contains(strings.ToLower(resp.Message), "character") {
+		t.Fatalf("message = %q, want a request for the character brief", resp.Message)
+	}
+}
+
+func TestHandleCharacterBriefFollowUpDefinesCharacter(t *testing.T) {
+	f := newFixture()
+	messages := []any{
+		map[string]any{"role": "user", "content": "Work on a character"},
+		map[string]any{"role": "assistant", "content": "assistant: Tell me about the character you'd like to create — their role, look, and personality."},
+	}
+	resp, err := f.service.Handle(context.Background(), entity.Request{UserID: "user-1", Payload: map[string]any{
+		"message":  "A friendly teacher named Emma",
+		"messages": messages,
+	}})
+	if err != nil {
+		t.Fatalf("Handle returned error: %v", err)
+	}
+	if resp.Status != entity.StatusAwaitingConfirmation {
+		t.Fatalf("status = %q, want %q; error=%s", resp.Status, entity.StatusAwaitingConfirmation, resp.Error)
+	}
+	if len(f.agents.calls) == 0 || f.agents.calls[0] != entity.TaskDefineCharacter {
+		t.Fatalf("calls = %v, want define_character first", f.agents.calls)
 	}
 }
 

@@ -100,12 +100,14 @@ func AuthRequired(message string) Response {
 }
 
 // NeedsInput builds a human-readable response asking for missing workflow inputs.
+// The questions live in Message only; clients render that text, so mirroring
+// them into NextActions would make the assistant repeat itself.
 func NeedsInput(userID string, questions []string) Response {
 	message := "I need a little more information to continue."
 	if len(questions) > 0 {
 		message = strings.Join(questions, " ")
 	}
-	return Response{Status: StatusNeedsInput, UserID: userID, Message: message, NextActions: questions}
+	return Response{Status: StatusNeedsInput, UserID: userID, Message: message}
 }
 
 // ErrorResponse builds a structured failure response.

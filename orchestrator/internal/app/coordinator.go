@@ -65,10 +65,30 @@ func (c *Coordinator) start(ctx context.Context, userID string, payload map[stri
 		return c.createSeries(ctx, userID, payload)
 	}
 
+	// Use the prior transcript to understand short replies. A message such as
+	// "teaching English to newcomers" is the answer to the last question, not
+	// a brand-new request. Social messages are handled first so a stray
+	// "thanks" is never mistaken for a workflow answer.
+	message := stringField(payload, "message", "text", "content")
+	turns := conversationTurns(payload)
+	if classifyMessage(message) == conversationUnknown {
+		if resp, handled, err := c.continueConversation(ctx, userID, payload, turns, message); handled {
+			return resp, err
+		}
+	}
+
 	// A greeting or simple question is conversation, not a broken workflow.
 	// Answer it naturally instead of asking for a series_id.
 	if reply, ok := conversationalReply(userID, payload); ok {
 		return reply, nil
+	}
+
+	if hasSeriesIntent(payload) {
+		return entity.NeedsInput(userID, []string{"What should we call the series, and what is it about?"}), nil
+	}
+
+	if hasCharacterIntent(message) && !hasEpisodeIntent(message) && !hasStoryIntent(message) {
+		return entity.NeedsInput(userID, []string{"Tell me about the character you'd like to create — their role, look, and personality."}), nil
 	}
 
 	if hasWorkflowContext(payload) {
@@ -78,6 +98,83 @@ func (c *Coordinator) start(ctx context.Context, userID string, payload map[stri
 	return entity.NeedsInput(userID, []string{
 		"I'd be glad to help with that. Tell me whether you want to start a series, work on a character, or add an episode, and I'll take it from there.",
 	}), nil
+}
+
+// continueConversation interprets the current message in the context of the
+// assistant's last question. It reports handled=false when the message does
+// not fit the ongoing conversation, so normal intent handling can run.
+func (c *Coordinator) continueConversation(ctx context.Context, userID string, payload map[string]any, turns []chatTurn, message string) (entity.Response, bool, error) {
+	if message == "" {
+		return entity.Response{}, false, nil
+	}
+	topic := pendingTopic(turns)
+
+	// Series details: the assistant asked for them, or the message itself
+	// describes the series. Only reuse earlier answers while the series
+	// question is still pending, so a fresh request never resurrects an old
+	// series. An explicit change of direction wins over the pending question.
+	if topic == topicSeriesDetails || hasSeriesDescription(message) || hasSeriesIntentText(message) {
+		if !wantsCharacterWork(message) {
+			var name, purpose string
+			if topic == topicSeriesDetails {
+				name, purpose = seriesSlots(turns, message)
+			} else {
+				name, purpose = parseSeriesText(message)
+			}
+			switch {
+			case name != "" && purpose != "":
+				enriched := cloneFields(payload)
+				enriched["name"] = name
+				enriched["purpose"] = purpose
+				resp, err := c.createSeries(ctx, userID, enriched)
+				return resp, true, err
+			case purpose != "":
+				return entity.NeedsInput(userID, []string{"Got it. What should we call the series?"}), true, nil
+			case name != "":
+				return entity.NeedsInput(userID, []string{"What is the series about?"}), true, nil
+			case topic == topicSeriesDetails:
+				return entity.NeedsInput(userID, []string{"What should we call the series, and what is it about?"}), true, nil
+			}
+		}
+	}
+
+	// Character work: the assistant asked for a brief, or the user is asking
+	// to work on a character.
+	if topic == topicCharacterBrief || wantsCharacterWork(message) {
+		brief := characterBrief(message)
+		if brief == "" {
+			return entity.NeedsInput(userID, []string{"Tell me about the character you'd like to create — their role, look, and personality."}), true, nil
+		}
+		enriched := cloneFields(payload)
+		enriched["character_brief"] = brief
+		resp, err := c.defineCharacter(ctx, userID, enriched)
+		return resp, true, err
+	}
+
+	if topic == topicEpisodeIdea {
+		enriched := cloneFields(payload)
+		enriched["episode_idea"] = message
+		resp, err := c.produceEpisode(ctx, userID, enriched)
+		return resp, true, err
+	}
+	if topic == topicEpisodeNumber {
+		if number := firstNumber(message); number > 0 {
+			enriched := cloneFields(payload)
+			enriched["episode_number"] = number
+			resp, err := c.produceEpisode(ctx, userID, enriched)
+			return resp, true, err
+		}
+	}
+	if topic == topicIntentChoice && hasEpisodeIntent(message) {
+		resp, err := c.produceEpisode(ctx, userID, payload)
+		return resp, true, err
+	}
+
+	return entity.Response{}, false, nil
+}
+
+func hasSeriesIntent(payload map[string]any) bool {
+	return hasSeriesIntentText(stringField(payload, "message", "text", "content"))
 }
 
 func hasWorkflowContext(payload map[string]any) bool {
