@@ -159,7 +159,7 @@ func sanitize(payload map[string]any) map[string]any {
 	out := make(map[string]any, len(payload))
 	for k, v := range payload {
 		switch k {
-		case "access_token", "refresh_token", "session_token", "password", "user_id":
+		case "access_token", "refresh_token", "session_token", "user_id":
 			continue
 		default:
 			out[k] = v
