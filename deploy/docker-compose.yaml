@@ -20,8 +20,11 @@ services:
       - youtube
 
   db-init:
-    image: postgres:18.3
+    image: youtube/db-init
     container_name: db-init
+    build:
+      context: ..
+      dockerfile: deploy/db-init.Dockerfile
     restart: "no"
     environment:
       PGHOST: postgres
@@ -32,10 +35,6 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-    volumes:
-      - ../auth-server/migration/schema.sql:/seed/auth-schema.sql:ro
-      - ../auth-server/migration/seed.sql:/seed/auth-seed.sql:ro
-      - ../mcp-db/migration/schema.sql:/seed/mcp-schema.sql:ro
     entrypoint: ["sh", "-c"]
     command:
       - |
