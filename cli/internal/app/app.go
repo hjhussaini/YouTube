@@ -84,6 +84,7 @@ func (c *CLI) Run(ctx context.Context) error {
 	if err := c.loadSession(ctx); err != nil {
 		return err
 	}
+	c.loadTranscript(ctx)
 	c.output.Println(ctx, FormatStatus(c.state.session, c.state.target))
 
 	for {
@@ -307,8 +308,9 @@ func (c *CLI) chat(ctx context.Context, message string) error {
 			return err
 		}
 	}
+	conversation := c.conversation()
 	c.appendMessage(ctx, "you", message)
-	req := WorkflowRequest(c.state.session, c.state.context, message, Decision{})
+	req := WorkflowRequest(c.state.session, c.state.context, message, Decision{}, conversation)
 	resp, err := c.workflow(ctx, req)
 	if err != nil {
 		return err
@@ -347,7 +349,8 @@ func (c *CLI) sendDecision(ctx context.Context, name string, args []string, inst
 		decision.TargetID = targetID
 	}
 
-	req := WorkflowRequest(c.state.session, c.state.context, "", decision)
+	conversation := c.conversation()
+	req := WorkflowRequest(c.state.session, c.state.context, "", decision, conversation)
 	c.appendMessage(ctx, "you", "/"+name+" "+decision.TargetID)
 	resp, err := c.workflow(ctx, req)
 	if err != nil {
@@ -530,6 +533,27 @@ func (c *CLI) readLine(ctx context.Context, prompt string, hidden bool) (string,
 		return "", fmt.Errorf("%w: %w", entity.ErrInterrupted, err)
 	}
 	return "", fmt.Errorf("%w: terminal input: %w", entity.ErrProtocol, err)
+}
+
+func (c *CLI) loadTranscript(ctx context.Context) {
+	if c.history == nil {
+		return
+	}
+	messages, err := c.history.Recent(ctx, maxConversationMessages)
+	if err != nil {
+		c.output.Println(ctx, "Warning: local history could not be loaded: "+Sanitize(err.Error()))
+		return
+	}
+	if len(messages) > 0 {
+		c.state.messages = messages
+	}
+}
+
+func (c *CLI) conversation() []entity.Message {
+	if len(c.state.messages) == 0 {
+		return nil
+	}
+	return append([]entity.Message(nil), c.state.messages...)
 }
 
 func (c *CLI) appendMessage(ctx context.Context, role string, content string) {

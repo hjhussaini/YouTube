@@ -34,25 +34,25 @@ type bufferOutput struct {
 	buffer strings.Builder
 }
 
-func (o *bufferOutput) Print(args ...any) {
+func (o *bufferOutput) Print(_ context.Context, args ...any) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	fmt.Fprint(&o.buffer, args...)
 }
 
-func (o *bufferOutput) Printf(format string, args ...any) {
+func (o *bufferOutput) Printf(_ context.Context, format string, args ...any) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	fmt.Fprintf(&o.buffer, format, args...)
 }
 
-func (o *bufferOutput) Println(args ...any) {
+func (o *bufferOutput) Println(_ context.Context, args ...any) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	fmt.Fprintln(&o.buffer, args...)
 }
 
-func (o *bufferOutput) IsInteractive() bool { return false }
+func (o *bufferOutput) IsInteractive(_ context.Context) bool { return false }
 
 func (o *bufferOutput) String() string {
 	o.mu.Lock()
@@ -65,20 +65,20 @@ type memorySessions struct {
 	session entity.Session
 }
 
-func (s *memorySessions) Load() (entity.Session, error) {
+func (s *memorySessions) Load(_ context.Context) (entity.Session, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.session, nil
 }
 
-func (s *memorySessions) Save(session entity.Session) error {
+func (s *memorySessions) Save(_ context.Context, session entity.Session) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.session = session
 	return nil
 }
 
-func (s *memorySessions) Clear() error {
+func (s *memorySessions) Clear(_ context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.session = entity.Session{}
@@ -90,14 +90,14 @@ type memoryHistory struct {
 	messages []entity.Message
 }
 
-func (h *memoryHistory) Append(message entity.Message) error {
+func (h *memoryHistory) Append(_ context.Context, message entity.Message) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.messages = append(h.messages, message)
 	return nil
 }
 
-func (h *memoryHistory) Recent(limit int) ([]entity.Message, error) {
+func (h *memoryHistory) Recent(_ context.Context, limit int) ([]entity.Message, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if len(h.messages) <= limit {
@@ -106,7 +106,7 @@ func (h *memoryHistory) Recent(limit int) ([]entity.Message, error) {
 	return append([]entity.Message(nil), h.messages[len(h.messages)-limit:]...), nil
 }
 
-func (h *memoryHistory) Clear() error {
+func (h *memoryHistory) Clear(_ context.Context) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.messages = nil
@@ -169,7 +169,7 @@ func TestRunLoginWorkflowAndApproval(t *testing.T) {
 	if !errors.Is(err, entity.ErrQuit) {
 		t.Fatalf("Run error = %v, want ErrQuit", err)
 	}
-	session, err := sessions.Load()
+	session, err := sessions.Load(context.Background())
 	if err != nil {
 		t.Fatalf("Load session: %v", err)
 	}
@@ -188,8 +188,48 @@ func TestRunLoginWorkflowAndApproval(t *testing.T) {
 	if approval.Payload["decision"] != "approve" || approval.Payload["target_id"] != "artifact-1" {
 		t.Fatalf("approval payload = %+v", approval.Payload)
 	}
+	messages, ok := approval.Payload["messages"].([]any)
+	if !ok || len(messages) < 2 {
+		t.Fatalf("approval payload messages = %#v, want prior conversation", approval.Payload["messages"])
+	}
 	if len(history.messages) == 0 {
 		t.Fatal("history is empty")
+	}
+}
+
+func TestRunSendsPersistedConversationToBackend(t *testing.T) {
+	t.Parallel()
+
+	gateway := &fakeGateway{}
+	gateway.handle = func(_ int, req entity.GatewayRequest) (entity.GatewayResponse, error) {
+		if req.Action != entity.ActionWorkflow {
+			return entity.GatewayResponse{}, fmt.Errorf("unexpected action %q", req.Action)
+		}
+		return entity.GatewayResponse{Status: entity.StatusCompleted, Message: "ok"}, nil
+	}
+
+	sessions := &memorySessions{session: entity.Session{
+		AccessToken:  "token-1",
+		RefreshToken: "refresh-1",
+		ExpiresAt:    time.Now().Add(time.Hour),
+		User:         entity.User{ID: "user-1", Username: "alice"},
+	}}
+	history := &memoryHistory{messages: []entity.Message{
+		{Role: "you", Content: "who are you?"},
+		{Role: "assistant", Content: "I'm your creative assistant."},
+	}}
+	input := &scriptInput{lines: []string{"start a series", "/quit"}}
+	cli := New(Dependencies{Gateway: gateway, Sessions: sessions, History: history, Input: input, Output: &bufferOutput{}})
+
+	if err := cli.Run(context.Background()); !errors.Is(err, entity.ErrQuit) {
+		t.Fatalf("Run error = %v, want ErrQuit", err)
+	}
+	if len(gateway.requests) != 1 {
+		t.Fatalf("gateway requests = %d, want 1", len(gateway.requests))
+	}
+	messages, ok := gateway.requests[0].Payload["messages"].([]any)
+	if !ok || len(messages) != 2 {
+		t.Fatalf("messages = %#v, want persisted conversation", gateway.requests[0].Payload["messages"])
 	}
 }
 
@@ -210,6 +250,7 @@ func TestWorkflowRefreshesOnceOnAuthRequired(t *testing.T) {
 				AccessToken:  "token-2",
 				RefreshToken: "refresh-2",
 				ExpiresIn:    3600,
+				User:         entity.User{ID: "user-1"},
 			}, nil
 		default:
 			return entity.GatewayResponse{}, fmt.Errorf("unexpected action %q", req.Action)
@@ -224,6 +265,7 @@ func TestWorkflowRefreshesOnceOnAuthRequired(t *testing.T) {
 	}}
 	output := &bufferOutput{}
 	cli := New(Dependencies{Gateway: gateway, Sessions: sessions, Input: &scriptInput{}, Output: output})
+	cli.state.session = sessions.session
 
 	req := AuthRequest(entity.ActionWorkflow, sessions.session, map[string]any{"message": "write"})
 	resp, err := cli.workflow(context.Background(), req)
