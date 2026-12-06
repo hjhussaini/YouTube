@@ -155,6 +155,46 @@ func TestRouterWorkflowInjectsVerifiedIdentity(t *testing.T) {
 	}
 }
 
+func TestRouterPreservesConversationRoles(t *testing.T) {
+	t.Parallel()
+	auth := &fakeAuth{identity: entity.Identity{UserID: "user-1", Allowed: true, Role: "user"}}
+	orchestrator := &fakeOrchestrator{}
+	router := New(auth, orchestrator)
+
+	req := entity.Request{
+		ClientType:   entity.ClientTypeCLI,
+		Action:       entity.ActionWorkflow,
+		SessionToken: "session",
+		Payload: map[string]any{
+			"message": "The series is about teaching English",
+			"messages": []any{
+				map[string]any{"role": "user", "content": "Start a series"},
+				map[string]any{"role": "assistant", "content": "What should we call the series?"},
+			},
+		},
+	}
+	if _, err := router.Handle(context.Background(), req); err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+
+	messages, ok := orchestrator.req.Payload["messages"].([]any)
+	if !ok || len(messages) != 2 {
+		t.Fatalf("messages = %#v, want 2 entries", orchestrator.req.Payload["messages"])
+	}
+	for i, wantRole := range []string{"user", "assistant"} {
+		message, ok := messages[i].(map[string]any)
+		if !ok {
+			t.Fatalf("message %d = %#v", i, messages[i])
+		}
+		if message["role"] != wantRole {
+			t.Fatalf("message %d role = %v, want %q", i, message["role"], wantRole)
+		}
+		if message["content"] == "" {
+			t.Fatalf("message %d content is empty", i)
+		}
+	}
+}
+
 func TestRouterStopsOnVerificationFailure(t *testing.T) {
 	t.Parallel()
 	auth := &fakeAuth{err: entity.ErrAuthRequired}

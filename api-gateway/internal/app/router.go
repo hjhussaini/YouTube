@@ -182,10 +182,45 @@ func stringField(payload map[string]any, key string) string {
 func sanitizePayload(payload map[string]any) map[string]any {
 	clean := make(map[string]any, len(payload))
 	for key, value := range payload {
+		if key == "messages" {
+			clean[key] = sanitizeMessages(value)
+			continue
+		}
 		if isProtectedField(key) {
 			continue
 		}
 		clean[key] = sanitizeValue(value)
+	}
+	return clean
+}
+
+// sanitizeMessages keeps conversation turns intact. Chat messages use "role"
+// for the speaker (user/assistant/system); stripping it like a client-supplied
+// identity claim would erase the conversation context the orchestrator needs.
+func sanitizeMessages(value any) any {
+	items, ok := value.([]any)
+	if !ok {
+		return sanitizeValue(value)
+	}
+	clean := make([]any, len(items))
+	for i, item := range items {
+		message, ok := item.(map[string]any)
+		if !ok {
+			clean[i] = sanitizeValue(item)
+			continue
+		}
+		turn := make(map[string]any, len(message))
+		for key, field := range message {
+			switch key {
+			case "role", "content":
+				turn[key] = sanitizeValue(field)
+			default:
+				if !isProtectedField(key) {
+					turn[key] = sanitizeValue(field)
+				}
+			}
+		}
+		clean[i] = turn
 	}
 	return clean
 }
